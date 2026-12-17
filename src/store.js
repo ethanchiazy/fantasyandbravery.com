@@ -217,8 +217,9 @@ export async function save(env, id, { title, body, version, kind, source, gapMs,
   const t = now();
   // About to replace words saved somewhere else (after a "saved somewhere else" choice): keep them in the history first.
   if (keepCurrent) {
-    const last = await d.prepare(`SELECT MAX(version) AS v FROM saves WHERE chapter_id = ? AND kind != 'aside'`).bind(id).first();
-    if (!last || last.v !== c.version) await addSave(d, c, "auto", c.updated_by || "web", c.updated_at);
+    const h = await sha256(c.title + "\n\n" + c.body);
+    const had = await d.prepare(`SELECT 1 AS x FROM saves WHERE chapter_id = ? AND sha256 = ? LIMIT 1`).bind(id, h).first();
+    if (!had) await addSave(d, c, "auto", c.updated_by || "web", c.updated_at);
   }
   const r = await d
     .prepare(
