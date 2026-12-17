@@ -1,0 +1,34 @@
+name = "fantasyandbravery"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+routes = [
+  { pattern = "fantasyandbravery.com", custom_domain = true },
+  { pattern = "www.fantasyandbravery.com", custom_domain = true },
+]
+
+# The writing page (public/write/). Anything that isn't a file there goes to the Worker.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "none"
+
+# The novel. The Worker makes its tables on first use.
+[[d1_databases]]
+binding = "DB"
+database_name = "fantasyandbravery"
+database_id = "PASTE-D1-DATABASE-ID-HERE"
+
+[vars]
+SITE_TITLE = "Fantasy and Bravery"
+SITE_AUTHOR = "Ethan"
+SITE_DOMAIN = "fantasyandbravery.com"
+SITE_BLURB = ""
+
+# Secret, set in Cloudflare (Worker > Settings > Variables and Secrets), never in this file:
+#   WRITER_PASSWORD   the writing password, 8 characters or more
+
+[observability]
+enabled = true

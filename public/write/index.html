@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Writing · Fantasy and Bravery</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar" id="top"><span id="where">Fantasy and Bravery</span><span id="state"></span></header>
+
+<main id="login" hidden>
+  <div class="start">
+    <h1>Fantasy and Bravery</h1>
+    <div class="rule"></div>
+    <form id="loginForm" autocomplete="on">
+      <label class="row" for="password"><span>Password</span><span class="dots" aria-hidden="true"></span>
+        <input id="password" name="password" type="password" autocomplete="current-password" required></label>
+      <p class="note" id="loginNote" role="status"></p>
+    </form>
+  </div>
+</main>
+
+<main id="editor" hidden>
+  <div class="column">
+    <div class="ruler" aria-hidden="true"><span>&#9660;</span></div>
+    <p class="label" id="label"></p>
+    <label class="hide" for="title">Chapter title</label>
+    <input id="title" type="text" placeholder="Chapter title" maxlength="200" autocomplete="off" spellcheck="true">
+    <label class="hide" for="text">Chapter text</label>
+    <textarea id="text" placeholder="Start writing…" spellcheck="true"></textarea>
+    <p class="eof" aria-hidden="true">[EOF]</p>
+  </div>
+</main>
+
+<div id="window" class="window" role="dialog" aria-modal="true" aria-labelledby="windowTitle" hidden>
+  <div class="frame">
+    <h2 id="windowTitle"></h2>
+    <div id="windowBody"></div>
+  </div>
+</div>
+
+<footer class="bar" id="keys"></footer>
+</body>
+</html>
