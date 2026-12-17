@@ -19,7 +19,7 @@ not_found_handling = "none"
 [[d1_databases]]
 binding = "DB"
 database_name = "fantasyandbravery"
-database_id = "PASTE-D1-DATABASE-ID-HERE"
+database_id = "c78d4113-dd93-4e5e-84a8-70a969eec950"
 
 [vars]
 SITE_TITLE = "Fantasy and Bravery"
