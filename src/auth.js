@@ -1,9 +1,13 @@
-// The writer's login: one password (the Worker secret WRITER_PASSWORD). A login gives a signed token that lasts
-// SESSION_DAYS, kept in a cookie for the browser and sent as "Authorization: Bearer <token>" by the Palma app.
+// The writer's login: one password (the Worker secret WRITER_PASSWORD). A login gives a signed token, kept in a
+// cookie for the browser and sent as "Authorization: Bearer <token>" by the Palma app.
 // The token is signed with a key made from the password, so changing the password logs every device out.
+//
+//   browser   "v1.<expires>.<signature>"     everything, 30 days
+//   Palma     "v2.<expires>.w.<signature>"   write only (no publishing, no download of everything), 365 days
 
 export const COOKIE = "fb_session";
 export const SESSION_DAYS = 30;
+export const PALMA_DAYS = 365;
 
 const enc = new TextEncoder();
 
@@ -40,18 +44,27 @@ export async function passwordOk(env, given) {
   return same(await h(given), await h(env.WRITER_PASSWORD));
 }
 
-export async function makeToken(env) {
-  const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-  const body = "v1." + exp;
+/** A browser login (everything), or with writeOnly a Palma login. */
+export async function makeToken(env, writeOnly = false) {
+  const exp = Math.floor(Date.now() / 1000) + (writeOnly ? PALMA_DAYS : SESSION_DAYS) * 86400;
+  const body = writeOnly ? "v2." + exp + ".w" : "v1." + exp;
   return body + "." + (await sign(env, body));
 }
 
-export async function tokenOk(env, token) {
-  if (!enabled(env) || typeof token !== "string") return false;
+/** What the token may do: "all", "write", or null (not a good token). */
+export async function tokenScope(env, token) {
+  if (!enabled(env) || typeof token !== "string") return null;
   const parts = token.split(".");
-  if (parts.length !== 3 || parts[0] !== "v1" || !/^\d{1,12}$/.test(parts[1])) return false;
-  if (Number(parts[1]) < Date.now() / 1000) return false;
-  return same(parts[2], await sign(env, parts[0] + "." + parts[1]));
+  let body, scope;
+  if (parts.length === 3 && parts[0] === "v1") (body = parts.slice(0, 2).join(".")), (scope = "all");
+  else if (parts.length === 4 && parts[0] === "v2" && parts[2] === "w") (body = parts.slice(0, 3).join(".")), (scope = "write");
+  else return null;
+  if (!/^\d{1,12}$/.test(parts[1]) || Number(parts[1]) < Date.now() / 1000) return null;
+  return same(parts[parts.length - 1], await sign(env, body)) ? scope : null;
+}
+
+export async function tokenOk(env, token) {
+  return (await tokenScope(env, token)) !== null;
 }
 
 export function tokenFrom(request) {

@@ -229,3 +229,82 @@ test("reader pages: escaping, scene breaks, next and previous, www and robots", 
   assert.match(robots, /Disallow: \/write\//);
   assert.equal((await call(env, "GET", "/no-such-page")).status, 404);
 });
+
+test("the Palma: write-only login for a year, can't publish or download everything", async () => {
+  const env = freshEnv();
+  const r = await call(env, "POST", "/api/login", { body: { password: PASSWORD, device: "palma" } });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("Set-Cookie"), null, "no cookie for the Palma");
+  const j = await r.json();
+  assert.equal(j.scope, "write");
+  const parts = j.token.split(".");
+  assert.equal(parts[0], "v2");
+  assert.ok(Number(parts[1]) > Date.now() / 1000 + 360 * 86400, "lasts about a year");
+  const t = j.token;
+  assert.equal((await (await call(env, "GET", "/api/me", { token: t })).json()).scope, "write");
+
+  const c = await (await call(env, "POST", "/api/chapters", { token: t, body: { title: "Palma", source: "palma", key: "p1-abc" } })).json();
+  const again = await (await call(env, "POST", "/api/chapters", { token: t, body: { title: "Palma", source: "palma", key: "p1-abc" } })).json();
+  assert.equal(again.id, c.id, "a chapter started on the Palma is made once");
+  const put = await call(env, "PUT", `/api/chapters/${c.id}`, {
+    token: t,
+    body: { title: "Palma", body: "Words.", version: c.version, kind: "sync", source: "palma" },
+  });
+  assert.equal(put.status, 200);
+  assert.equal((await put.json()).kept, false, "sync saves keep no copy (the Palma sends its own)");
+
+  assert.equal((await call(env, "POST", `/api/chapters/${c.id}/publish`, { token: t, body: {} })).status, 403);
+  assert.equal((await call(env, "POST", `/api/chapters/${c.id}/unpublish`, { token: t, body: {} })).status, 403);
+  assert.equal((await call(env, "GET", "/api/export", { token: t })).status, 403);
+  assert.equal((await call(env, "GET", "/chapter/1")).status, 404, "nothing published");
+
+  // a forged write token isn't accepted, and a browser token still does everything
+  const forged = ["v2", parts[1], "a", parts[3]].join(".");
+  assert.equal((await call(env, "GET", "/api/me", { token: forged })).status, 401);
+  const full = await login(env);
+  assert.equal((await call(env, "POST", `/api/chapters/${c.id}/publish`, { token: full, body: {} })).status, 200);
+});
+
+test("the Palma's dated copies: real times kept, a copy sent twice kept once", async () => {
+  const env = freshEnv();
+  const t = (await (await call(env, "POST", "/api/login", { body: { password: PASSWORD, device: "palma" } })).json()).token;
+  const c = await (await call(env, "POST", "/api/chapters", { token: t, body: { title: "Offline", source: "palma" } })).json();
+  const copies = [
+    { key: "p1-1000", at: "2026-12-17T01:00:00.000Z", kind: "auto", title: "Offline", body: "One." },
+    { key: "p1-2000", at: "2026-12-17T01:01:00.000Z", kind: "save", title: "Offline", body: "One. Two." },
+  ];
+  const r1 = await (await call(env, "POST", `/api/chapters/${c.id}/copies`, { token: t, body: { copies, source: "palma" } })).json();
+  assert.equal(r1.added, 2);
+  const r2 = await (await call(env, "POST", `/api/chapters/${c.id}/copies`, { token: t, body: { copies, source: "palma" } })).json();
+  assert.equal(r2.added, 0, "sent again after a lost answer: not kept twice");
+
+  const full = await login(env);
+  const h = await (await call(env, "GET", `/api/chapters/${c.id}/history`, { token: full })).json();
+  const mine = h.saves.filter((s) => s.source === "palma" && s.kind !== "new");
+  assert.deepEqual(mine.map((s) => s.at), ["2026-12-17T01:01:00.000Z", "2026-12-17T01:00:00.000Z"]);
+  assert.ok(mine.every((s) => s.received_at && s.received_at > s.at), "when the site got them is kept too");
+
+  const bad = async (k) =>
+    (await call(env, "POST", `/api/chapters/${c.id}/copies`, { token: t, body: { copies: [k], source: "palma" } })).status;
+  assert.equal(await bad({ key: "x", at: "2099-01-01T00:00:00Z", kind: "auto", title: "", body: "" }), 400, "not in the future");
+  assert.equal(await bad({ key: "x", at: "2026-12-17T01:00:00Z", kind: "publish", title: "", body: "" }), 400);
+  assert.equal(await bad({ key: "../x", at: "2026-12-17T01:00:00Z", kind: "auto", title: "", body: "" }), 400);
+  assert.equal(await bad({ at: "2026-12-17T01:00:00Z", kind: "auto", title: "", body: "" }), 400);
+});
+
+test("an older database gets the new columns", async () => {
+  const env = freshEnv();
+  // the first version's tables, made by hand
+  await env.DB.prepare(`CREATE TABLE chapters (id INTEGER PRIMARY KEY AUTOINCREMENT, num INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, pub_title TEXT, pub_body TEXT, published_at TEXT, pub_updated_at TEXT, hidden INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT 'web')`).run();
+  await env.DB.prepare(`CREATE TABLE saves (id INTEGER PRIMARY KEY AUTOINCREMENT, chapter_id INTEGER NOT NULL, at TEXT NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, words INTEGER NOT NULL, sha256 TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)`).run();
+  const t = await login(env);
+  const c = await (await call(env, "POST", "/api/chapters", { token: t, body: { title: "Old", key: "k1" } })).json();
+  assert.equal(c.num, 1);
+  const r = await call(env, "POST", `/api/chapters/${c.id}/copies`, {
+    token: t,
+    body: { copies: [{ key: "k1-1", at: "2026-12-17T01:00:00Z", kind: "auto", title: "Old", body: "x" }], source: "palma" },
+  });
+  assert.equal(r.status, 200);
+  store.resetForTests();
+  assert.equal((await call(env, "GET", "/api/chapters", { token: t })).status, 200, "and starting again is fine");
+});

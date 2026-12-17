@@ -38,13 +38,31 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS logins (ip TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
 
+// Added after the first version: tried one by one, and "already there" is fine.
+const LATER = [
+  `ALTER TABLE saves ADD COLUMN received_at TEXT`, // copies from the Palma: when the site got them (at = when written)
+  `ALTER TABLE saves ADD COLUMN copy_key TEXT`, // the Palma's name for a copy, so a copy sent twice is kept once
+  `CREATE UNIQUE INDEX IF NOT EXISTS saves_by_copy_key ON saves (copy_key)`,
+  `ALTER TABLE chapters ADD COLUMN client_key TEXT`, // the Palma's name for a chapter it started, so it's made once
+  `CREATE UNIQUE INDEX IF NOT EXISTS chapters_by_client_key ON chapters (client_key)`,
+];
+
 let ready = null;
 
 /** The database, with its tables in place. */
 export async function db(env) {
   if (!env.DB) throw new Error("No database: the D1 binding DB is missing");
   if (!ready) {
-    ready = env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))).catch((e) => {
+    ready = (async () => {
+      await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+      for (const s of LATER) {
+        try {
+          await env.DB.prepare(s).run();
+        } catch (e) {
+          if (!/duplicate column|already exists/i.test(String(e && e.message))) throw e;
+        }
+      }
+    })().catch((e) => {
       ready = null;
       throw e;
     });
@@ -166,14 +184,20 @@ async function addSave(d, c, kind, source, at) {
     .run();
 }
 
-export async function create(env, title, source) {
+export async function create(env, title, source, clientKey) {
   const d = await db(env);
+  if (clientKey) {
+    const had = await d.prepare(`SELECT * FROM chapters WHERE client_key = ?`).bind(clientKey).first();
+    if (had) return had;
+  }
   const t = now();
   const top = await d.prepare(`SELECT COALESCE(MAX(num), 0) AS n FROM chapters`).first();
   const num = (top ? top.n : 0) + 1;
   const r = await d
-    .prepare(`INSERT INTO chapters (num, title, body, version, created_at, updated_at, updated_by) VALUES (?, ?, '', 1, ?, ?, ?)`)
-    .bind(num, title, t, t, source)
+    .prepare(
+      `INSERT INTO chapters (num, title, body, version, created_at, updated_at, updated_by, client_key) VALUES (?, ?, '', 1, ?, ?, ?, ?)`,
+    )
+    .bind(num, title, t, t, source, clientKey || null)
     .run();
   const c = await get(env, r.meta.last_row_id);
   await addSave(d, c, "new", source, t);
@@ -204,13 +228,37 @@ export async function save(env, id, { title, body, version, kind, source, gapMs,
     .run();
   if (!r.meta.changes) return { conflict: await get(env, id) };
   const fresh = await get(env, id);
+  // "sync": the Palma sends its own dated copies (addCopies), so none is kept here
   let kept = kind === "save";
-  if (!kept) {
+  if (!kept && kind !== "sync") {
     const last = await d.prepare(`SELECT MAX(at) AS at FROM saves WHERE chapter_id = ?`).bind(id).first();
     kept = !last || !last.at || Date.parse(t) - Date.parse(last.at) >= gapMs;
   }
   if (kept) await addSave(d, fresh, kind === "save" ? "save" : "auto", source, t);
   return { chapter: fresh, kept };
+}
+
+/**
+ * Copies written on the Palma, with the time each was written (Palma clock) and the time the site got them.
+ * Each has the Palma's key, so a copy sent twice is kept once. Returns how many were new.
+ */
+export async function addCopies(env, id, copies, source) {
+  const d = await db(env);
+  const c = await get(env, id);
+  if (!c) return null;
+  const got = now();
+  let added = 0;
+  for (const k of copies) {
+    const r = await d
+      .prepare(
+        `INSERT OR IGNORE INTO saves (chapter_id, at, version, kind, source, words, sha256, title, body, received_at, copy_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(id, k.at, c.version, k.kind, source, words(k.body), await sha256(k.title + "\n\n" + k.body), k.title, k.body, got, k.key)
+      .run();
+    added += r.meta.changes || 0;
+  }
+  return { added };
 }
 
 /** Keeps words in the history without changing the chapter (words set aside after "use the other copy"). */
@@ -253,7 +301,7 @@ export async function history(env, id) {
   const d = await db(env);
   const { results } = await d
     .prepare(
-      `SELECT id, at, version, kind, source, words, sha256 FROM saves WHERE chapter_id = ? ORDER BY at DESC, id DESC LIMIT 2000`,
+      `SELECT id, at, version, kind, source, words, sha256, received_at FROM saves WHERE chapter_id = ? ORDER BY at DESC, id DESC LIMIT 2000`,
     )
     .bind(id)
     .all();

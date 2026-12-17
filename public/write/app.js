@@ -356,11 +356,12 @@
     const h = r.data;
     let sel = 0;
     const kinds = { new: "started", auto: "while writing", save: "saved", publish: "published", unpublish: "taken down", aside: "set aside" };
+    const what = (s) => (kinds[s.kind] || s.kind) + (s.source === "palma" ? " · Palma" : "");
     const rows = h.saves.map((s, i) =>
       el("li", {}, el("button", { type: "button", class: "item" + (i === 0 ? " on" : ""), onclick: () => showCopy(c, s.id) },
         el("span", { class: "t" }, when(s.at)),
         el("span", { class: "dots", "aria-hidden": "true" }),
-        el("span", { class: "s" }, kinds[s.kind] || s.kind),
+        el("span", { class: "s" }, what(s)),
         el("span", { class: "d" }, fmt(s.words)))));
     const list = el("ol", { class: "list" }, rows);
     const mark = () => [...list.querySelectorAll(".item")].forEach((b, i) => b.classList.toggle("on", i === sel));
